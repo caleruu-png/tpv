@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TPV · Sistema de Inventario</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Supabase JS v2 -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            mono: ['JetBrains Mono', 'monospace'],
+            display: ['Syne', 'sans-serif'],
+          },
+          colors: {
+            void: '#080a0f',
+            panel: '#0d1117',
+            border: '#1e2633',
+            accent: '#00ff88',
+            accentDim: '#00cc6a',
+            warn: '#ff6b35',
+            info: '#3b82f6',
+            muted: '#3d4d63',
+            text: '#c8d8e8',
+            dim: '#5a7090',
+          },
+          animation: {
+            'slide-in': 'slideIn 0.35s cubic-bezier(0.16, 1, 0.3, 1)',
+            'pulse-once': 'pulseOnce 0.6s ease-out',
+            'shake': 'shake 0.4s ease-in-out',
+            'scan-line': 'scanLine 1.5s ease-in-out infinite',
+            'blink': 'blink 1s step-end infinite',
+          },
+          keyframes: {
+            slideIn: {
+              '0%': { opacity: '0', transform: 'translateX(-16px)' },
+              '100%': { opacity: '1', transform: 'translateX(0)' },
+            },
+            pulseOnce: {
+              '0%': { boxShadow: '0 0 0 0 rgba(0,255,136,0.5)' },
+              '70%': { boxShadow: '0 0 0 10px rgba(0,255,136,0)' },
+              '100%': { boxShadow: '0 0 0 0 rgba(0,255,136,0)' },
+            },
+            shake: {
+              '0%,100%': { transform: 'translateX(0)' },
+              '20%': { transform: 'translateX(-6px)' },
+              '40%': { transform: 'translateX(6px)' },
+              '60%': { transform: 'translateX(-4px)' },
+              '80%': { transform: 'translateX(4px)' },
+            },
+            scanLine: {
+              '0%': { top: '0%', opacity: '1' },
+              '50%': { opacity: '0.4' },
+              '100%': { top: '100%', opacity: '1' },
+            },
+            blink: {
+              '50%': { opacity: '0' },
+            },
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      background-color: #080a0f;
+      color: #c8d8e8;
+      font-family: 'JetBrains Mono', monospace;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* Scanline grid overlay */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(0,255,136,0.015) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0,255,136,0.015) 1px, transparent 1px);
+      background-size: 40px 40px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .glow-accent { text-shadow: 0 0 12px rgba(0,255,136,0.6); }
+    .glow-border { box-shadow: 0 0 0 1px rgba(0,255,136,0.3), inset 0 0 20px rgba(0,255,136,0.03); }
+    .glow-border-warn { box-shadow: 0 0 0 1px rgba(255,107,53,0.5), inset 0 0 20px rgba(255,107,53,0.05); }
+
+    .scanner-active-indicator {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: #00ff88;
+      box-shadow: 0 0 0 3px rgba(0,255,136,0.2), 0 0 10px rgba(0,255,136,0.6);
+      animation: pulseGlow 2s ease-in-out infinite;
+    }
+
+    @keyframes pulseGlow {
+      0%,100% { box-shadow: 0 0 0 3px rgba(0,255,136,0.2), 0 0 10px rgba(0,255,136,0.6); }
+      50% { box-shadow: 0 0 0 6px rgba(0,255,136,0.1), 0 0 20px rgba(0,255,136,0.8); }
+    }
+
+    .scanner-icon-wrap {
+      position: relative;
+      overflow: hidden;
+    }
+    .scanner-icon-wrap .scan-beam {
+      position: absolute;
+      left: 0; right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, #00ff88, transparent);
+      box-shadow: 0 0 8px #00ff88;
+      animation: scanLine 1.8s ease-in-out infinite;
+    }
+
+    .product-row {
+      animation: slideIn 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .qty-badge {
+      transition: all 0.2s ease;
+    }
+
+    .total-display {
+      font-family: 'Syne', sans-serif;
+      background: linear-gradient(135deg, #0d1117, #111827);
+      border: 1px solid #1e2633;
+      position: relative;
+      overflow: hidden;
+    }
+    .total-display::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(135deg, rgba(0,255,136,0.04), transparent);
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #00ff88, #00cc6a);
+      color: #080a0f;
+      font-family: 'Syne', sans-serif;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      transition: all 0.2s ease;
+      position: relative;
+      overflow: hidden;
+    }
+    .btn-primary::after {
+      content: '';
+      position: absolute;
+      top: -50%; left: -50%;
+      width: 200%; height: 200%;
+      background: linear-gradient(135deg, transparent 40%, rgba(255,255,255,0.15) 50%, transparent 60%);
+      transform: translateX(-100%);
+      transition: transform 0.4s ease;
+    }
+    .btn-primary:hover::after { transform: translateX(100%); }
+    .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 8px 20px rgba(0,255,136,0.3); }
+    .btn-primary:active { transform: translateY(0); }
+    .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; box-shadow: none; }
+
+    .btn-ghost {
+      border: 1px solid #1e2633;
+      color: #5a7090;
+      font-family: 'JetBrains Mono', monospace;
+      transition: all 0.2s ease;
+    }
+    .btn-ghost:hover { border-color: #00ff88; color: #00ff88; background: rgba(0,255,136,0.04); }
+
+    .input-barcode {
+      background: #0d1117;
+      border: 1px solid #1e2633;
+      color: #c8d8e8;
+      font-family: 'JetBrains Mono', monospace;
+      transition: border-color 0.2s;
+    }
+    .input-barcode:focus {
+      outline: none;
+      border-color: rgba(0,255,136,0.5);
+      box-shadow: 0 0 0 2px rgba(0,255,136,0.1);
+    }
+
+    .toast {
+      animation: toastIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(16px) scale(0.95); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .barcode-digits {
+      font-family: 'JetBrains Mono', monospace;
+      letter-spacing: 0.15em;
+      font-size: 0.7rem;
+    }
+
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-track { background: #080a0f; }
+    ::-webkit-scrollbar-thumb { background: #1e2633; border-radius: 2px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3d4d63; }
+  </style>
+</head>
+
+<body class="relative z-10">
+
+  <!-- ─────────────── HEADER ─────────────── -->
+  <header class="sticky top-0 z-50 border-b border-border bg-void/90 backdrop-blur-md px-6 py-3 flex items-center justify-between">
+    <div class="flex items-center gap-4">
+      <div class="flex flex-col">
+        <span class="font-display text-lg font-800 text-text tracking-tight leading-none">TPV<span class="text-accent glow-accent">·</span>INVENTARIO</span>
+        <span class="text-dim text-xs mt-0.5 font-mono">Sistema de Escaneo v2.0</span>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-4">
+      <!-- Scanner Status -->
+      <div class="flex items-center gap-2 bg-panel border border-border rounded-md px-3 py-1.5">
+        <div class="scanner-active-indicator" id="scannerDot"></div>
+        <span class="text-xs text-dim font-mono" id="scannerStatus">ESCÁNER ACTIVO</span>
+      </div>
+
+      <!-- Buffer display -->
+      <div class="hidden md:flex items-center gap-2 bg-panel border border-border rounded-md px-3 py-1.5 min-w-[180px]">
+        <span class="text-dim text-xs">BUF:</span>
+        <span class="text-accent text-xs font-mono barcode-digits" id="bufferDisplay">_</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- ─────────────── MAIN ─────────────── -->
+  <main class="max-w-6xl mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+    <!-- ── LEFT PANEL: Scanner + Manual ── -->
+    <div class="lg:col-span-1 flex flex-col gap-4">
+
+      <!-- Scanner Visual -->
+      <div class="bg-panel border border-border rounded-xl p-5 glow-border">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="font-display font-700 text-sm text-text uppercase tracking-widest">Escáner</h2>
+          <span class="text-xs text-dim font-mono">HID / USB</span>
+        </div>
+
+        <!-- Scanner animation area -->
+        <div class="scanner-icon-wrap bg-void border border-border rounded-lg h-28 flex items-center justify-center mb-4 relative overflow-hidden">
+          <div class="scan-beam" id="scanBeam"></div>
+          <!-- Barcode icon -->
+          <svg class="w-20 h-14 opacity-20" viewBox="0 0 80 50" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="4" y="4" width="4" height="42" fill="#00ff88"/>
+            <rect x="12" y="4" width="2" height="42" fill="#00ff88"/>
+            <rect x="18" y="4" width="6" height="42" fill="#00ff88"/>
+            <rect x="28" y="4" width="2" height="42" fill="#00ff88"/>
+            <rect x="34" y="4" width="4" height="42" fill="#00ff88"/>
+            <rect x="42" y="4" width="2" height="42" fill="#00ff88"/>
+            <rect x="48" y="4" width="6" height="42" fill="#00ff88"/>
+            <rect x="58" y="4" width="2" height="42" fill="#00ff88"/>
+            <rect x="64" y="4" width="4" height="42" fill="#00ff88"/>
+            <rect x="72" y="4" width="4" height="42" fill="#00ff88"/>
+          </svg>
+          <div id="scanFlash" class="absolute inset-0 bg-accent/10 opacity-0 transition-opacity duration-200 pointer-events-none rounded-lg"></div>
+        </div>
+
+        <p class="text-xs text-dim text-center mb-4 leading-relaxed">
+          El escáner captura entradas de teclado globales.<br/>
+          <span class="text-accent">Escanea o escribe</span> un código de barras.
+        </p>
+
+        <!-- Simulate button -->
+        <button onclick="window.simularEscaneo()" class="btn-primary w-full rounded-lg py-2.5 text-sm flex items-center justify-center gap-2">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2V9M9 21H5a2 2 0 01-2-2V9m0 0h18"/></svg>
+          Simular Escaneo
+        </button>
+      </div>
+
+      <!-- Manual Input -->
+      <div class="bg-panel border border-border rounded-xl p-5">
+        <h2 class="font-display font-700 text-sm text-text uppercase tracking-widest mb-3">Entrada Manual</h2>
+        <div class="flex gap-2">
+          <input
+            id="manualInput"
+            type="text"
+            placeholder="ej: 8410076472838"
+            class="input-barcode flex-1 rounded-lg px-3 py-2 text-sm"
+            onkeydown="if(event.key==='Enter') window.procesarManual()"
+          />
+          <button onclick="window.procesarManual()" class="btn-ghost rounded-lg px-3 py-2 text-sm">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+          </button>
+        </div>
+        <p class="text-xs text-muted mt-2">El campo manual <span class="text-accent">pausa</span> el listener global mientras está enfocado.</p>
+      </div>
+
+      <!-- Stats -->
+      <div class="bg-panel border border-border rounded-xl p-5">
+        <h2 class="font-display font-700 text-sm text-text uppercase tracking-widest mb-3">Sesión Actual</h2>
+        <div class="grid grid-cols-2 gap-3">
+          <div class="bg-void rounded-lg p-3 border border-border text-center">
+            <div class="text-2xl font-display font-800 text-accent glow-accent" id="statProductos">0</div>
+            <div class="text-xs text-dim mt-1">Productos</div>
+          </div>
+          <div class="bg-void rounded-lg p-3 border border-border text-center">
+            <div class="text-2xl font-display font-800 text-text" id="statUnidades">0</div>
+            <div class="text-xs text-dim mt-1">Unidades</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── RIGHT PANEL: Cart + Sale ── -->
+    <div class="lg:col-span-2 flex flex-col gap-4">
+
+      <!-- Cart -->
+      <div class="bg-panel border border-border rounded-xl flex-1 flex flex-col overflow-hidden" style="min-height: 380px;">
+        <div class="flex items-center justify-between px-5 py-4 border-b border-border">
+          <h2 class="font-display font-700 text-sm text-text uppercase tracking-widest">Carrito de Venta</h2>
+          <button onclick="window.vaciarCarrito()" class="btn-ghost rounded-md px-2.5 py-1 text-xs flex items-center gap-1.5">
+            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+            Vaciar
+          </button>
+        </div>
+
+        <!-- Header row -->
+        <div class="grid grid-cols-12 text-xs text-dim px-5 py-2 border-b border-border/50 font-mono">
+          <span class="col-span-5">PRODUCTO</span>
+          <span class="col-span-3 text-center">CÓDIGO</span>
+          <span class="col-span-2 text-center">CANT.</span>
+          <span class="col-span-2 text-right">SUBTOTAL</span>
+        </div>
+
+        <!-- Cart items -->
+        <div id="cartList" class="flex-1 overflow-y-auto px-5 py-3 space-y-1">
+          <!-- Empty state -->
+          <div id="emptyState" class="flex flex-col items-center justify-center h-40 text-center">
+            <svg class="w-10 h-10 text-muted mb-3 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+            <p class="text-dim text-sm">Carrito vacío</p>
+            <p class="text-muted text-xs mt-1">Escanea un producto para comenzar</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Total + Checkout -->
+      <div class="total-display rounded-xl p-5">
+        <div class="relative z-10 flex items-center justify-between">
+          <div>
+            <div class="text-xs text-dim uppercase tracking-widest mb-1">Total a Cobrar</div>
+            <div class="text-4xl font-display font-800 text-accent glow-accent" id="totalDisplay">0,00 €</div>
+          </div>
+          <button
+            onclick="window.finalizarVenta()"
+            id="btnFinalizar"
+            disabled
+            class="btn-primary rounded-xl px-8 py-4 text-base flex items-center gap-3"
+          >
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            Finalizar Venta
+          </button>
+        </div>
+      </div>
+
+      <!-- Config: Supabase -->
+      <div class="bg-panel border border-border rounded-xl p-5">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="font-display font-700 text-sm text-text uppercase tracking-widest">Configuración Supabase</h2>
+          <span class="text-xs text-dim font-mono" id="sbStatus">⚪ No conectado</span>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label class="text-xs text-dim mb-1 block">PROJECT URL</label>
+            <input id="sbUrl" type="text" placeholder="https://xxxx.supabase.co" class="input-barcode w-full rounded-lg px-3 py-2 text-xs" />
+          </div>
+          <div>
+            <label class="text-xs text-dim mb-1 block">ANON KEY</label>
+            <input id="sbKey" type="password" placeholder="eyJhbGciOi..." class="input-barcode w-full rounded-lg px-3 py-2 text-xs" />
+          </div>
+        </div>
+        <div class="flex gap-2 mt-3">
+          <button onclick="window.conectarSupabase()" class="btn-ghost rounded-lg px-4 py-2 text-xs flex-1">Conectar</button>
+          <button onclick="window.usarModoDemo()" class="btn-primary rounded-lg px-4 py-2 text-xs flex-1">Usar Datos Demo</button>
+        </div>
+        <p class="text-xs text-dim mt-2 leading-relaxed">En <span class="text-accent">Modo Demo</span> se usan productos ficticios locales sin necesitar Supabase.</p>
+      </div>
+    </div>
+  </main>
+
+  <!-- ─────────────── TOAST CONTAINER ─────────────── -->
+  <div id="toastContainer" class="fixed bottom-6 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 z-50 pointer-events-none"></div>
+
+  <!-- ─────────────── SCRIPT ─────────────── -->
+  <script>
+    // ─── Supabase init ───────────────────────────────────────────
+    let supabaseClient = null;
+    let modoDemo = false;
+
+    // Demo products (used when no Supabase connection)
+    const productosDemo = {
+      '8410076472838': { id: 1, codigo_barras: '8410076472838', nombre: 'Coca-Cola 33cl Pack 6',  precio: 4.29, stock: 48 },
+      '8480000542175': { id: 2, codigo_barras: '8480000542175', nombre: 'Agua Mineral 1.5L',       precio: 0.59, stock: 120 },
+      '7622300489700': { id: 3, codigo_barras: '7622300489700', nombre: 'Oreo Original 154g',      precio: 1.75, stock: 34 },
+      '8410188091017': { id: 4, codigo_barras: '8410188091017', nombre: 'Leche Entera Brik 1L',   precio: 0.99, stock: 60 },
+      '5000112637922': { id: 5, codigo_barras: '5000112637922', nombre: 'Red Bull Energy 250ml',  precio: 1.85, stock: 72 },
+    };
+    const codigosDemo = Object.keys(productosDemo);
+    let demoStocks = {};
+    codigosDemo.forEach(k => demoStocks[k] = productosDemo[k].stock);
+
+    window.usarModoDemo = function() {
+      modoDemo = true;
+      supabaseClient = null;
+      document.getElementById('sbStatus').textContent = '🟢 Modo Demo activo';
+      document.getElementById('sbStatus').style.color = '#00ff88';
+      showToast('Modo Demo activado — datos ficticios locales', 'success');
+    };
+
+    window.conectarSupabase = function() {
+      const url = document.getElementById('sbUrl').value.trim();
+      const key = document.getElementById('sbKey').value.trim();
+      if (!url || !key) { showToast('Ingresa URL y Anon Key de Supabase', 'warn'); return; }
+      try {
+        supabaseClient = supabase.createClient(url, key);
+        modoDemo = false;
+        document.getElementById('sbStatus').textContent = '🟢 Conectado';
+        document.getElementById('sbStatus').style.color = '#00ff88';
+        showToast('Supabase conectado correctamente', 'success');
+      } catch (e) {
+        showToast('Error al conectar: ' + e.message, 'error');
+      }
+    };
+
+    // ─── Scanner Buffer Logic ────────────────────────────────────
+    let scanBuffer = '';
+    let scanTimer = null;
+    const SCAN_TIMEOUT = 80; // ms — scanners type chars ~5–10ms apart
+
+    function resetBuffer() {
+      scanBuffer = '';
+      updateBufferDisplay('_');
+    }
+
+    function updateBufferDisplay(val) {
+      const el = document.getElementById('bufferDisplay');
+      el.textContent = val || '_';
+    }
+
+    document.addEventListener('keydown', function(e) {
+      // Ignore if user is focused on a real input
+      const tag = document.activeElement.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement.id === 'manualInput') return;
+
+      if (e.key === 'Enter') {
+        if (scanBuffer.length > 2) {
+          processBarcode(scanBuffer);
+        }
+        resetBuffer();
+        return;
+      }
+
+      // Only accept printable characters
+      if (e.key.length === 1) {
+        scanBuffer += e.key;
+        updateBufferDisplay(scanBuffer);
+
+        clearTimeout(scanTimer);
+        scanTimer = setTimeout(() => {
+          // Timeout reached without Enter — probably manual keyboard, reset
+          if (scanBuffer.length < 4) resetBuffer(); // too short = stray keypress
+        }, SCAN_TIMEOUT * 8);
+      }
+    });
+
+    // ─── Cart State ───────────────────────────────────────────────
+    const cart = {}; // { codigo_barras: { producto, qty } }
+
+    function addToCart(producto) {
+      const cb = producto.codigo_barras;
+      if (cart[cb]) {
+        cart[cb].qty += 1;
+      } else {
+        cart[cb] = { producto, qty: 1 };
+      }
+      renderCart();
+      flashScanner();
+    }
+
+    function renderCart() {
+      const list = document.getElementById('cartList');
+      const empty = document.getElementById('emptyState');
+      const keys = Object.keys(cart);
+
+      if (keys.length === 0) {
+        if (!document.getElementById('emptyState')) {
+          list.innerHTML = `<div id="emptyState" class="flex flex-col items-center justify-center h-40 text-center">
+            <svg class="w-10 h-10 text-muted mb-3 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+            <p class="text-dim text-sm">Carrito vacío</p>
+            <p class="text-muted text-xs mt-1">Escanea un producto para comenzar</p>
+          </div>`;
+        }
+        updateStats(0, 0);
+        updateTotal(0);
+        document.getElementById('btnFinalizar').disabled = true;
+        return;
+      }
+
+      // Remove empty state
+      const es = document.getElementById('emptyState');
+      if (es) es.remove();
+
+      // Rebuild rows
+      let total = 0;
+      let unidades = 0;
+      list.innerHTML = '';
+
+      keys.forEach(cb => {
+        const { producto, qty } = cart[cb];
+        const sub = producto.precio * qty;
+        total += sub;
+        unidades += qty;
+
+        const row = document.createElement('div');
+        row.id = `row-${cb}`;
+        row.className = 'product-row grid grid-cols-12 items-center py-2 px-3 rounded-lg hover:bg-void/60 transition-colors gap-1';
+        row.innerHTML = `
+          <div class="col-span-5">
+            <div class="text-sm text-text truncate">${producto.nombre}</div>
+            <div class="text-xs text-dim mt-0.5">${producto.precio.toFixed(2)} € / ud.</div>
+          </div>
+          <div class="col-span-3 text-center">
+            <span class="barcode-digits text-muted">${cb}</span>
+          </div>
+          <div class="col-span-2 flex items-center justify-center gap-1">
+            <button onclick="window.cambiarQty('${cb}',-1)" class="w-5 h-5 flex items-center justify-center text-dim hover:text-warn transition-colors text-lg leading-none">−</button>
+            <span class="qty-badge bg-void border border-border rounded px-2 py-0.5 text-xs text-accent font-700 min-w-[28px] text-center">${qty}</span>
+            <button onclick="window.cambiarQty('${cb}',1)" class="w-5 h-5 flex items-center justify-center text-dim hover:text-accent transition-colors text-lg leading-none">+</button>
+          </div>
+          <div class="col-span-2 text-right">
+            <span class="text-sm font-mono text-text">${sub.toFixed(2)} €</span>
+          </div>
+        `;
+        list.appendChild(row);
+      });
+
+      updateStats(keys.length, unidades);
+      updateTotal(total);
+      document.getElementById('btnFinalizar').disabled = false;
+    }
+
+    function updateTotal(total) {
+      document.getElementById('totalDisplay').textContent = total.toFixed(2).replace('.', ',') + ' €';
+    }
+
+    function updateStats(productos, unidades) {
+      document.getElementById('statProductos').textContent = productos;
+      document.getElementById('statUnidades').textContent = unidades;
+    }
+
+    // ─── Barcode Processing ───────────────────────────────────────
+    async function processBarcode(codigo) {
+      codigo = codigo.trim();
+      if (!codigo) return;
+
+      // Flash scan indicator
+      flashScanner();
+      updateBufferDisplay(codigo);
+
+      if (!modoDemo && !supabaseClient) {
+        showToast('Conecta Supabase o activa el Modo Demo primero', 'warn');
+        resetBuffer();
+        return;
+      }
+
+      let producto = null;
+
+      if (modoDemo) {
+        // Simulate async delay
+        await new Promise(r => setTimeout(r, 120));
+        if (productosDemo[codigo]) {
+          const p = { ...productosDemo[codigo] };
+          // Check local demo stock
+          if (demoStocks[codigo] <= 0) {
+            showToast(`Sin stock: ${p.nombre}`, 'error');
+            shakeScanner();
+            resetBuffer();
+            return;
+          }
+          producto = p;
+        }
+      } else {
+        // Real Supabase query
+        try {
+          const { data, error } = await supabaseClient
+            .from('productos')
+            .select('*')
+            .eq('codigo_barras', codigo)
+            .single();
+          if (error || !data) {
+            producto = null;
+          } else {
+            if (data.stock <= 0) {
+              showToast(`Sin stock: ${data.nombre}`, 'error');
+              shakeScanner();
+              resetBuffer();
+              return;
+            }
+            producto = data;
+          }
+        } catch (e) {
+          showToast('Error de red: ' + e.message, 'error');
+          resetBuffer();
+          return;
+        }
+      }
+
+      if (!producto) {
+        showToast(`Código no encontrado: ${codigo}`, 'error');
+        shakeScanner();
+      } else {
+        addToCart(producto);
+        showToast(`✓ ${producto.nombre} — ${producto.precio.toFixed(2)} €`, 'success');
+      }
+
+      setTimeout(() => resetBuffer(), 500);
+    }
+
+    // ─── Quantity Controls ────────────────────────────────────────
+    window.cambiarQty = function(cb, delta) {
+      if (!cart[cb]) return;
+      cart[cb].qty += delta;
+      if (cart[cb].qty <= 0) delete cart[cb];
+      renderCart();
+    };
+
+    window.vaciarCarrito = function() {
+      Object.keys(cart).forEach(k => delete cart[k]);
+      renderCart();
+      showToast('Carrito vaciado', 'info');
+    };
+
+    // ─── Finalizar Venta (descuenta stock) ────────────────────────
+    window.finalizarVenta = async function() {
+      const keys = Object.keys(cart);
+      if (keys.length === 0) return;
+
+      const btn = document.getElementById('btnFinalizar');
+      btn.disabled = true;
+      btn.innerHTML = `<svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/></svg> Procesando...`;
+
+      let errores = 0;
+
+      for (const cb of keys) {
+        const { producto, qty } = cart[cb];
+
+        if (modoDemo) {
+          await new Promise(r => setTimeout(r, 60));
+          demoStocks[cb] = Math.max(0, (demoStocks[cb] ?? producto.stock) - qty);
+        } else if (supabaseClient) {
+          try {
+            const nuevoStock = producto.stock - qty;
+            await supabaseClient
+              .from('productos')
+              .update({ stock: nuevoStock })
+              .eq('id', producto.id);
+          } catch (e) {
+            errores++;
+          }
+        }
+      }
+
+      const total = Object.values(cart).reduce((s, {producto, qty}) => s + producto.precio * qty, 0);
+      showToast(`Venta completada: ${total.toFixed(2)} € 🎉`, 'success');
+      if (errores > 0) showToast(`${errores} producto(s) no actualizaron stock`, 'warn');
+
+      // Clear cart
+      Object.keys(cart).forEach(k => delete cart[k]);
+      renderCart();
+
+      btn.disabled = false;
+      btn.innerHTML = `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg> Finalizar Venta`;
+    };
+
+    // ─── Manual Input ─────────────────────────────────────────────
+    window.procesarManual = function() {
+      const input = document.getElementById('manualInput');
+      const val = input.value.trim();
+      if (!val) return;
+      processBarcode(val);
+      input.value = '';
+    };
+
+    // ─── Simular Escaneo ─────────────────────────────────────────
+    window.simularEscaneo = function() {
+      if (!modoDemo && !supabaseClient) {
+        showToast('Activa Modo Demo primero para simular', 'warn');
+        return;
+      }
+      const codigos = modoDemo ? codigosDemo : codigosDemo;
+      const random = codigos[Math.floor(Math.random() * codigos.length)];
+
+      // Simulate HID buffer filling
+      let i = 0;
+      scanBuffer = '';
+      const interval = setInterval(() => {
+        if (i < random.length) {
+          scanBuffer += random[i];
+          updateBufferDisplay(scanBuffer);
+          i++;
+        } else {
+          clearInterval(interval);
+          setTimeout(() => {
+            processBarcode(scanBuffer);
+          }, 50);
+        }
+      }, 8); // 8ms per char = ~125 chars/sec (typical HID scanner speed)
+    };
+
+    // ─── UI Helpers ───────────────────────────────────────────────
+    function flashScanner() {
+      const flash = document.getElementById('scanFlash');
+      flash.style.opacity = '1';
+      setTimeout(() => { flash.style.opacity = '0'; }, 200);
+    }
+
+    function shakeScanner() {
+      const icon = document.querySelector('.scanner-icon-wrap');
+      icon.style.animation = 'shake 0.4s ease-in-out';
+      setTimeout(() => { icon.style.animation = ''; }, 450);
+    }
+
+    function showToast(msg, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      const colors = {
+        success: 'border-accent/40 bg-panel text-accent',
+        error:   'border-warn/40 bg-panel text-warn',
+        warn:    'border-yellow-500/40 bg-panel text-yellow-400',
+        info:    'border-info/40 bg-panel text-info',
+      };
+      const icons = {
+        success: '✓',
+        error: '✕',
+        warn: '⚠',
+        info: 'ℹ',
+      };
+
+      const toast = document.createElement('div');
+      toast.className = `toast border rounded-lg px-4 py-2.5 text-sm font-mono flex items-center gap-2 shadow-2xl ${colors[type]}`;
+      toast.style.minWidth = '260px';
+      toast.style.maxWidth = '400px';
+      toast.innerHTML = `<span class="font-bold">${icons[type]}</span><span>${msg}</span>`;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(8px)';
+        toast.style.transition = 'all 0.3s ease';
+        setTimeout(() => toast.remove(), 300);
+      }, 3000);
+    }
+
+    // ─── Init ─────────────────────────────────────────────────────
+    // Auto-activate demo mode for easy testing
+    window.addEventListener('DOMContentLoaded', () => {
+      // Show welcome
+      setTimeout(() => showToast('Bienvenido — activa Modo Demo para empezar', 'info'), 400);
+    });
+  </script>
+</body>
+</html>
