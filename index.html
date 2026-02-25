@@ -1,936 +1,183 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="es">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Súper TPV - Sistema de Gestión</title>
-
-    <!-- Scripts & Frameworks -->
-    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://unpkg.com/lucide@latest"></script>
-    <script src="https://unpkg.com/lucide-react@latest"></script>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TPV CDR - TPV </title>
+    <link rel="stylesheet" href="style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="https://unpkg.com/recharts/umd/Recharts.js"></script>
+</head>
+<body data-theme="dark">
+    <div id="loader"><div class="spinner"></div></div>
+    <div id="toast-container" class="toast-container"></div>
 
-    <style>
-      @import url("https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap");
-
-      body {
-        font-family: "Inter", sans-serif;
-        margin: 0;
-        padding: 0;
-        overflow: hidden;
-      }
-
-      /* Scrollbar styling */
-      ::-webkit-scrollbar {
-        width: 6px;
-      }
-      ::-webkit-scrollbar-track {
-        background: rgba(0, 0, 0, 0.05);
-      }
-      ::-webkit-scrollbar-thumb {
-        background: rgba(0, 0, 0, 0.2);
-        border-radius: 10px;
-      }
-      .dark ::-webkit-scrollbar-track {
-        background: rgba(255, 255, 255, 0.05);
-      }
-      .dark ::-webkit-scrollbar-thumb {
-        background: rgba(255, 255, 255, 0.2);
-      }
-
-      /* Animations */
-      @keyframes fadeIn {
-        from {
-          opacity: 0;
-          transform: translateY(10px);
-        }
-        to {
-          opacity: 1;
-          transform: translateY(0);
-        }
-      }
-      .animate-fade-in {
-        animation: fadeIn 0.3s ease-out forwards;
-      }
-    </style>
-
-    <script>
-      tailwind.config = {
-        darkMode: "class",
-        theme: {
-          extend: {
-            colors: {
-              primary: "#3b82f6",
-              secondary: "#10b981",
-              danger: "#ef4444",
-              dark: {
-                base: "#0f172a",
-                panel: "#1e293b",
-                border: "#334155",
-              },
-            },
-          },
-        },
-      };
-    </script>
-  </head>
-  <body class="bg-gray-50 text-gray-900 transition-colors duration-300">
-    <div id="root"></div>
-
-    <script type="text/babel">
-      const { useState, useEffect, useMemo } = React;
-      const {
-        ShoppingCart,
-        Plus,
-        Minus,
-        Trash2,
-        Package,
-        BarChart3,
-        Settings,
-        LogOut,
-        CheckCircle2,
-        CreditCard,
-        Banknote,
-        Search,
-        AlertCircle,
-        ChevronRight,
-        LayoutGrid,
-        List,
-      } = lucideReact;
-      const {
-        LineChart,
-        Line,
-        XAxis,
-        YAxis,
-        CartesianGrid,
-        Tooltip,
-        ResponsiveContainer,
-        AreaChart,
-        Area,
-      } = Recharts;
-
-      // --- Supabase Config ---
-      // Se recomienda que estas variables se injerten dinámicamente o se pidan al inicio.
-      let supabase = null;
-
-      // --- Componentes ---
-
-      const App = () => {
-        const [view, setView] = useState("checkout"); // 'checkout' | 'management'
-        const [products, setProducts] = useState([]);
-        const [categories, setCategories] = useState([]);
-        const [cart, setCart] = useState([]);
-        const [transactions, setTransactions] = useState([]);
-        const [isConfigured, setIsConfigured] = useState(false);
-        const [config, setConfig] = useState({ url: "", key: "" });
-        const [loading, setLoading] = useState(false);
-
-        useEffect(() => {
-          const savedConfig = localStorage.getItem("tpv_supabase_config");
-          if (savedConfig) {
-            const parsed = JSON.parse(savedConfig);
-            setConfig(parsed);
-            initSupabase(parsed.url, parsed.key);
-          }
-        }, []);
-
-        const initSupabase = (url, key) => {
-          try {
-            supabase = supabasejs.createClient(url, key);
-            setIsConfigured(true);
-            fetchData();
-          } catch (e) {
-            alert("Error configurando Supabase: " + e.message);
-          }
-        };
-
-        const fetchData = async () => {
-          setLoading(true);
-          try {
-            const { data: catData } = await supabase
-              .from("categorias")
-              .select("*")
-              .order("orden");
-            const { data: prodData } = await supabase
-              .from("productos")
-              .select("*")
-              .order("nombre");
-            const { data: transData } = await supabase
-              .from("ventas")
-              .select("*, venta_items(*)")
-              .order("creado_en", { ascending: false })
-              .limit(20);
-
-            setCategories(catData || []);
-            setProducts(prodData || []);
-            setTransactions(transData || []);
-          } catch (e) {
-            console.error(e);
-          } finally {
-            setLoading(false);
-          }
-        };
-
-        const handleSaveConfig = () => {
-          if (!config.url || !config.key) return alert("Completa los datos");
-          localStorage.setItem("tpv_supabase_config", JSON.stringify(config));
-          initSupabase(config.url, config.key);
-        };
-
-        // Lógica de Carrito
-        const addToCart = (product) => {
-          if (product.stock <= 0) return;
-
-          setCart((prev) => {
-            const existing = prev.find((item) => item.id === product.id);
-            if (existing) {
-              return prev.map((item) =>
-                item.id === product.id
-                  ? { ...item, quantity: item.quantity + 1 }
-                  : item,
-              );
-            }
-            return [...prev, { ...product, quantity: 1 }];
-          });
-        };
-
-        const removeFromCart = (productId) => {
-          setCart((prev) => prev.filter((item) => item.id !== productId));
-        };
-
-        const updateQuantity = (productId, delta) => {
-          setCart((prev) =>
-            prev.map((item) => {
-              if (item.id === productId) {
-                const newQty = Math.max(1, item.quantity + delta);
-                // No permitir más del stock disponible
-                const product = products.find((p) => p.id === productId);
-                if (delta > 0 && newQty > product.stock) return item;
-                return { ...item, quantity: newQty };
-              }
-              return item;
-            }),
-          );
-        };
-
-        const processCheckout = async (method) => {
-          if (cart.length === 0) return;
-          setLoading(true);
-
-          const total = cart.reduce(
-            (sum, item) => sum + item.precio * item.quantity,
-            0,
-          );
-
-          try {
-            // 1. Insertar Venta
-            const { data: venta, error: ventaError } = await supabase
-              .from("ventas")
-              .insert([{ total, metodo_pago: method }])
-              .select()
-              .single();
-
-            if (ventaError) throw ventaError;
-
-            // 2. Insertar Items y Actualizar Stock (en paralelo)
-            const itemPromises = cart.map((item) =>
-              supabase.from("venta_items").insert([
-                {
-                  venta_id: venta.id,
-                  producto_id: item.id,
-                  cantidad: item.quantity,
-                  precio_unitario: item.precio,
-                },
-              ]),
-            );
-
-            const stockPromises = cart.map((item) => {
-              const product = products.find((p) => p.id === item.id);
-              return supabase
-                .from("productos")
-                .update({ stock: product.stock - item.quantity })
-                .eq("id", item.id);
-            });
-
-            await Promise.all([...itemPromises, ...stockPromises]);
-
-            setCart([]);
-            fetchData(); // Refrescar datos
-            alert("Venta realizada con éxito!");
-          } catch (e) {
-            alert("Error en la venta: " + e.message);
-          } finally {
-            setLoading(false);
-          }
-        };
-
-        if (!isConfigured) {
-          return (
-            <div className="min-h-screen flex items-center justify-center bg-gray-900 p-6">
-              <div className="bg-white rounded-2xl shadow-2xl p-8 max-w-md w-full">
-                <h1 className="text-2xl font-bold mb-6 text-gray-800">
-                  Configuración Supabase
-                </h1>
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Supabase URL
-                    </label>
-                    <input
-                      type="text"
-                      value={config.url}
-                      onChange={(e) =>
-                        setConfig({ ...config, url: e.target.value })
-                      }
-                      className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent outline-none"
-                      placeholder="https://xyz.supabase.co"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Anon Key
-                    </label>
-                    <input
-                      type="password"
-                      value={config.key}
-                      onChange={(e) =>
-                        setConfig({ ...config, key: e.target.value })
-                      }
-                      className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent outline-none"
-                      placeholder="eyJhbGciOi..."
-                    />
-                  </div>
-                  <button
-                    onClick={handleSaveConfig}
-                    className="w-full bg-primary hover:bg-blue-600 text-white font-semibold py-3 rounded-lg transition-colors flex items-center justify-center gap-2"
-                  >
-                    Conectar Sistema <ChevronRight size={18} />
-                  </button>
-                  <p className="text-xs text-gray-400 mt-4 leading-relaxed">
-                    Esta configuración se guardará localmente en tu navegador.
-                    Los datos se almacenarán en las tablas especificadas en el
-                    esquema SQL.
-                  </p>
-                </div>
-              </div>
+    <div class="app-container">
+        <header>
+            <div class="flex items-center gap-2">
+                <div style="background: linear-gradient(135deg, #FF6B6B, #FF8E53); color: white; width: 32px; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-weight: 900;">tpv</div>
+                <h1 style="font-weight: 800; font-size: 1.1rem; letter-spacing: -0.5px;">TPV <span style="font-weight: 400; opacity: 0.5;">CDR</span></h1>
             </div>
-          );
-        }
 
-        return (
-          <div className={view === "checkout" ? "dark" : ""}>
-            <div className="min-h-screen flex flex-col h-screen overflow-hidden dark:bg-dark-base bg-gray-50 transition-colors">
-              {/* Header Minimalista */}
-              <header className="h-16 flex items-center justify-between px-6 border-b dark:border-dark-border border-gray-200 dark:bg-dark-panel bg-white shrink-0">
-                <div className="flex items-center gap-4">
-                  <div className="p-2 bg-primary/10 text-primary rounded-lg">
-                    <Package size={24} strokeWidth={2.5} />
-                  </div>
-                  <h1 className="text-xl font-extrabold tracking-tight dark:text-white text-gray-800">
-                    T-POS{" "}
-                    <span className="font-normal text-gray-400">v1.0.0</span>
-                  </h1>
-                </div>
-
-                <div className="flex items-center bg-gray-100 dark:bg-gray-800 rounded-xl p-1">
-                  <button
-                    onClick={() => setView("checkout")}
-                    className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition-all flex items-center gap-2 ${view === "checkout" ? "bg-white dark:bg-dark-border shadow-sm text-primary" : "text-gray-500"}`}
-                  >
-                    <ShoppingCart size={16} /> Cobro
-                  </button>
-                  <button
-                    onClick={() => setView("management")}
-                    className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition-all flex items-center gap-2 ${view === "management" ? "bg-white shadow-sm text-primary" : "text-gray-500"}`}
-                  >
-                    <BarChart3 size={16} /> Gestión
-                  </button>
-                </div>
-
-                <button
-                  onClick={() => {
-                    if (
-                      confirm(
-                        "¿Cerrar sesión? Se borrarán los credenciales del navegador.",
-                      )
-                    ) {
-                      localStorage.removeItem("tpv_supabase_config");
-                      location.reload();
-                    }
-                  }}
-                  className="p-2 text-gray-400 hover:text-danger hover:bg-danger/5 rounded-lg transition-colors"
-                >
-                  <LogOut size={20} />
-                </button>
-              </header>
-
-              <main className="flex-1 overflow-hidden">
-                {view === "checkout" ? (
-                  <CheckoutView
-                    products={products}
-                    categories={categories}
-                    cart={cart}
-                    addToCart={addToCart}
-                    removeFromCart={removeFromCart}
-                    updateQuantity={updateQuantity}
-                    processCheckout={processCheckout}
-                    loading={loading}
-                  />
-                ) : (
-                  <ManagementView
-                    products={products}
-                    transactions={transactions}
-                    onUpdate={fetchData}
-                  />
-                )}
-              </main>
+            <div class="flex gap-2">
+                <button id="btn-view-checkout" class="btn btn-primary" style="font-size: 0.7rem; padding: 8px 16px;">Ventas</button>
+                <button id="btn-view-admin" class="btn" style="font-size: 0.7rem; padding: 8px 16px; background: rgba(255,255,255,0.05);">Gestión</button>
             </div>
-          </div>
-        );
-      };
+        </header>
 
-      const CheckoutView = ({
-        products,
-        categories,
-        cart,
-        addToCart,
-        removeFromCart,
-        updateQuantity,
-        processCheckout,
-        loading,
-      }) => {
-        const [selectedCategory, setSelectedCategory] = useState("all");
-        const [search, setSearch] = useState("");
-
-        const filteredProducts = products.filter((p) => {
-          const matchesCat =
-            selectedCategory === "all" || p.categoria_id === selectedCategory;
-          const matchesSearch = p.nombre
-            .toLowerCase()
-            .includes(search.toLowerCase());
-          return matchesCat && matchesSearch;
-        });
-
-        const totalAmount = cart.reduce(
-          (sum, item) => sum + item.precio * item.quantity,
-          0,
-        );
-
-        return (
-          <div className="h-full flex overflow-hidden">
-            {/* Lateral Izquierdo: Carrito (35%) */}
-            <div className="w-[380px] border-r dark:border-dark-border border-gray-200 flex flex-col bg-white dark:bg-dark-panel shadow-sm z-10 shrink-0">
-              <div className="p-5 border-b dark:border-dark-border border-gray-100">
-                <h2 className="text-lg font-bold dark:text-white text-gray-800 flex items-center gap-2">
-                  <List size={20} className="text-primary" /> Carrito Actual
-                </h2>
-              </div>
-
-              <div className="flex-1 overflow-y-auto p-4 space-y-3">
-                {cart.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-gray-400 opacity-60 px-6 text-center">
-                    <ShoppingCart size={48} className="mb-4 stroke-[1.5]" />
-                    <p className="font-medium text-sm">El carrito está vacío</p>
-                    <p className="text-xs mt-1">
-                      Selecciona productos para comenzar la venta
-                    </p>
-                  </div>
-                ) : (
-                  cart.map((item) => (
-                    <div
-                      key={item.id}
-                      className="bg-gray-50 dark:bg-dark-base rounded-xl p-3 border dark:border-dark-border border-gray-200 flex items-center gap-3 animate-fade-in"
-                    >
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-semibold dark:text-white text-gray-800 truncate">
-                          {item.nombre}
-                        </p>
-                        <p className="text-xs text-primary font-bold mt-0.5">
-                          {item.precio.toFixed(2)} €
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2 bg-white dark:bg-dark-panel border dark:border-dark-border border-gray-200 rounded-lg p-1">
-                        <button
-                          onClick={() => updateQuantity(item.id, -1)}
-                          className="p-1 hover:bg-gray-100 dark:hover:bg-gray-800 rounded transition-colors text-gray-500"
-                        >
-                          <Minus size={14} />
-                        </button>
-                        <span className="text-sm font-bold w-6 text-center dark:text-white">
-                          {item.quantity}
-                        </span>
-                        <button
-                          onClick={() => updateQuantity(item.id, 1)}
-                          className="p-1 hover:bg-gray-100 dark:hover:bg-gray-800 rounded transition-colors text-gray-500"
-                        >
-                          <Plus size={14} />
-                        </button>
-                      </div>
-                      <button
-                        onClick={() => removeFromCart(item.id)}
-                        className="p-2 text-gray-400 hover:text-danger transition-colors"
-                      >
-                        <Trash2 size={16} />
-                      </button>
+        <main>
+            <!-- CHECKOUT VIEW -->
+            <div id="checkout-view" class="flex" style="width: 100%;">
+                <div class="sidebar">
+                    <div style="margin-bottom: 24px;">
+                        <span style="font-size: 0.7rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Total Actual</span>
+                        <div id="cart-total" style="font-size: 3rem; font-weight: 900; color: var(--success-color); line-height: 1;">0.00€</div>
+                        <div id="cart-count" style="font-size: 0.8rem; margin-top: 4px; opacity: 0.5;">0 productos seleccionados</div>
                     </div>
-                  ))
-                )}
-              </div>
 
-              <div className="p-5 border-t dark:border-dark-border border-gray-200 bg-gray-50/50 dark:bg-dark-base/50">
-                <div className="flex justify-between items-center mb-6">
-                  <span className="text-gray-500 font-medium">
-                    Total a pagar
-                  </span>
-                  <span className="text-3xl font-black text-primary">
-                    {totalAmount.toFixed(2)} €
-                  </span>
+                    <div id="cart-list" class="flex-1 scrollable" style="margin-bottom: 20px;">
+                        <!-- Items injected here -->
+                    </div>
+
+                    <div class="flex flex-col gap-2">
+                        <button onclick="processCheckout('efectivo')" class="btn btn-success" style="width: 100%;">Cobrar Efectivo</button>
+                        <button onclick="processCheckout('tarjeta')" class="btn btn-primary" style="width: 100%;">Cobrar Tarjeta</button>
+                    </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    disabled={loading || cart.length === 0}
-                    onClick={() => processCheckout("efectivo")}
-                    className="flex flex-col items-center justify-center gap-2 bg-secondary/10 hover:bg-secondary/20 text-secondary border border-secondary/20 py-4 rounded-xl transition-all disabled:opacity-50"
-                  >
-                    <Banknote size={24} />
-                    <span className="text-xs font-bold uppercase tracking-wider">
-                      Efectivo
-                    </span>
-                  </button>
-                  <button
-                    disabled={loading || cart.length === 0}
-                    onClick={() => processCheckout("tarjeta")}
-                    className="flex flex-col items-center justify-center gap-2 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 py-4 rounded-xl transition-all disabled:opacity-50"
-                  >
-                    <CreditCard size={24} />
-                    <span className="text-xs font-bold uppercase tracking-wider">
-                      Tarjeta
-                    </span>
-                  </button>
+                <div class="content-area">
+                    <div style="padding: 24px 24px 0 24px;">
+                        <div style="background: var(--panel-bg); border: 1px solid var(--border-color); border-radius: 10px; padding: 8px 16px; display: flex; align-items: center;">
+                            <span style="opacity: 0.3; margin-right: 12px;">🔍</span>
+                            <input type="text" id="search-input" placeholder="Buscar producto..." style="background: transparent; border: none; color: white; width: 100%; outline: none; font-weight: 600;">
+                        </div>
+                    </div>
+                    <div id="category-tabs" class="flex gap-2" style="padding: 16px 24px; overflow-x: auto;">
+                        <!-- Categories here -->
+                    </div>
+                    <div id="product-grid" class="product-grid">
+                        <!-- Products here -->
+                    </div>
                 </div>
-              </div>
             </div>
 
-            {/* Panel Principal: Grid de Productos */}
-            <div className="flex-1 flex flex-col h-full bg-gray-50 dark:bg-dark-base relative">
-              {/* Filtros */}
-              <div className="p-6 flex flex-col gap-4 bg-white dark:bg-dark-panel/30 border-b dark:border-dark-border border-gray-200">
-                <div className="relative">
-                  <Search
-                    className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"
-                    size={18}
-                  />
-                  <input
-                    type="text"
-                    placeholder="Buscar producto por nombre..."
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    className="w-full pl-12 pr-4 py-3 rounded-2xl dark:bg-dark-base bg-gray-100 border-none outline-none focus:ring-2 focus:ring-primary/50 text-sm dark:text-white"
-                  />
-                </div>
+            <!-- ADMIN/GESTION VIEW -->
+            <div id="admin-view" class="hidden flex-col p-4" style="width: 100%; overflow-y: auto; padding: 32px;">
+                <div style="max-width: 1200px; margin: 0 auto; width: 100%;">
+                    <div class="flex justify-between items-center mb-6">
+                        <h2 style="font-weight: 800; font-size: 2rem; letter-spacing: -1px;">Analítica de Gestión</h2>
+                        <div class="flex gap-2">
+                             <button onclick="showSection('new-product')" class="btn btn-primary">+ Nuevo Producto</button>
+                             <button onclick="showSection('consumption')" class="btn" style="background: rgba(255,255,255,0.05)">Consumo Propio</button>
+                        </div>
+                    </div>
+                    
+                    <div id="metrics-summary" class="stats-row">
+                        <!-- KPIs Injected -->
+                    </div>
 
-                <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-                  <button
-                    onClick={() => setSelectedCategory("all")}
-                    className={`px-5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${selectedCategory === "all" ? "bg-primary text-white shadow-lg shadow-primary/25" : "bg-gray-200 dark:bg-dark-border text-gray-500 dark:text-gray-400 hover:bg-gray-300"}`}
-                  >
-                    TODOS
-                  </button>
-                  {categories.map((cat) => (
-                    <button
-                      key={cat.id}
-                      onClick={() => setSelectedCategory(cat.id)}
-                      className={`px-5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${selectedCategory === cat.id ? "text-white shadow-lg" : "bg-gray-200 dark:bg-dark-border text-gray-500 dark:text-gray-400 hover:bg-gray-300"}`}
-                      style={
-                        selectedCategory === cat.id
-                          ? {
-                              backgroundColor: cat.color_hex,
-                              boxShadow: `0 10px 15px -3px ${cat.color_hex}40`,
-                            }
-                          : {}
-                      }
-                    >
-                      {cat.nombre.toUpperCase()}
-                    </button>
-                  ))}
-                </div>
-              </div>
+                    <!-- New Product Form (Collapsible) -->
+                    <div id="new-product-section" class="dashboard-box hidden" style="margin-bottom: 24px; padding: 24px;">
+                        <h3 style="margin-bottom: 20px;">Añadir Nuevo Producto</h3>
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px;">
+                            <div class="form-group">
+                                <label class="form-label">Nombre</label>
+                                <input id="np-name" class="form-input" placeholder="Ej: Coca Cola">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Categoría</label>
+                                <select id="np-category" class="form-input"></select>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Precio (€)</label>
+                                <input id="np-price" type="number" step="0.01" class="form-input" placeholder="0.00">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Costo (€)</label>
+                                <input id="np-cost" type="number" step="0.01" class="form-input" placeholder="0.00">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Stock Inicial</label>
+                                <input id="np-stock" type="number" class="form-input" value="0">
+                            </div>
+                        </div>
+                        <div class="flex gap-2 mt-4" style="margin-top: 16px;">
+                            <button onclick="createNewProduct()" class="btn btn-success">Guardar Producto</button>
+                            <button onclick="hideSections()" class="btn">Cancelar</button>
+                        </div>
+                    </div>
 
-              {/* Grid */}
-              <div className="flex-1 overflow-y-auto p-6">
-                <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
-                  {filteredProducts.map((p) => {
-                    const outOfStock = p.stock <= 0;
-                    return (
-                      <button
-                        key={p.id}
-                        disabled={outOfStock}
-                        onClick={() => addToCart(p)}
-                        className={`group flex flex-col bg-white dark:bg-dark-panel p-4 rounded-2xl shadow-sm border border-transparent dark:border-dark-border transition-all relative overflow-hidden text-left ${outOfStock ? "opacity-60 cursor-not-allowed" : "hover:border-primary/50 hover:shadow-xl hover:shadow-primary/5 hover:-translate-y-1 active:scale-95"}`}
-                      >
-                        {outOfStock && (
-                          <div className="absolute top-3 right-3 bg-danger text-white text-[10px] font-black px-2 py-0.5 rounded-full z-10 uppercase tracking-tighter">
-                            Agotado
-                          </div>
-                        )}
+                    <!-- Personal Consumption Section (Collapsible) -->
+                    <div id="consumption-section" class="dashboard-box hidden" style="margin-bottom: 24px; padding: 24px;">
+                        <h3 style="margin-bottom: 20px;">Retirar por Consumo Propio</h3>
+                        <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 20px; align-items: end;">
+                            <div class="form-group">
+                                <label class="form-label">Seleccionar Producto</label>
+                                <select id="cons-product" class="form-input"></select>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Cantidad a retirar</label>
+                                <input id="cons-qty" type="number" class="form-input" value="1" min="1">
+                            </div>
+                        </div>
+                        <div class="flex gap-2 mt-4" style="margin-top: 16px;">
+                            <button onclick="withdrawStockOnly()" class="btn btn-danger">Retirar Stock</button>
+                            <button onclick="hideSections()" class="btn">Cancelar</button>
+                        </div>
+                    </div>
 
-                        <div className="mt-2">
-                          <p className="text-xs text-gray-400 font-medium uppercase tracking-widest mb-1 truncate">
-                            {categories.find((c) => c.id === p.categoria_id)
-                              ?.nombre || "General"}
-                          </p>
-                          <h3 className="text-sm font-bold dark:text-white text-gray-800 leading-tight h-10 line-clamp-2">
-                            {p.nombre}
-                          </h3>
+                    <div class="dashboard-sections">
+                        <!-- Recent Transactions -->
+                        <div class="dashboard-box">
+                            <div class="box-header">Últimas Transacciones <span id="trans-count" style="font-size: 0.7rem; opacity: 0.5;">Cargando...</span></div>
+                            <div class="scrollable" style="max-height: 400px;">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>Fecha/Hora</th>
+                                            <th>Estado</th>
+                                            <th>Total</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="trans-history"></tbody>
+                                </table>
+                            </div>
                         </div>
 
-                        <div className="mt-4 pt-4 border-t dark:border-dark-border border-gray-100 flex items-center justify-between">
-                          <span className="text-lg font-black text-primary">
-                            {p.precio.toFixed(2)} €
-                          </span>
-                          <div
-                            className={`px-2 py-1 rounded-lg text-[10px] font-bold ${p.stock < 5 ? "bg-danger/10 text-danger" : "bg-gray-100 dark:bg-dark-base text-gray-500"}`}
-                          >
-                            STOCK: {p.stock}
-                          </div>
+                        <!-- Popular Items -->
+                        <div class="dashboard-box">
+                            <div class="box-header">Más Vendidos (Top 5)</div>
+                            <table id="popular-table">
+                                <thead>
+                                    <tr>
+                                        <th>Producto</th>
+                                        <th>Cant.</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="popular-list"></tbody>
+                            </table>
                         </div>
+                    </div>
 
-                        <div className="absolute inset-0 bg-primary/5 opacity-0 group-hover:opacity-100 transition-opacity"></div>
-                      </button>
-                    );
-                  })}
+                    <div class="dashboard-box" style="margin-top: 24px;">
+                        <div class="box-header">Control de Inventario</div>
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Nombre</th>
+                                    <th>Precio</th>
+                                    <th>Costo</th>
+                                    <th>Stock</th>
+                                </tr>
+                            </thead>
+                            <tbody id="inventory-list"></tbody>
+                        </table>
+                    </div>
                 </div>
-              </div>
             </div>
-          </div>
-        );
-      };
+        </main>
+    </div>
 
-      const ManagementView = ({ products, transactions, onUpdate }) => {
-        const [activeTab, setActiveTab] = useState("inventory"); // 'inventory' | 'stats'
-        const [editingId, setEditingId] = useState(null);
-        const [editBuffer, setEditBuffer] = useState({});
-
-        const startEdit = (p) => {
-          setEditingId(p.id);
-          setEditBuffer({ nombre: p.nombre, precio: p.precio, stock: p.stock });
-        };
-
-        const saveEdit = async (id) => {
-          try {
-            await supabase.from("productos").update(editBuffer).eq("id", id);
-            setEditingId(null);
-            onUpdate();
-          } catch (e) {
-            alert("Error guardando: " + e.message);
-          }
-        };
-
-        // Preparar datos para gráficos
-        const chartData = useMemo(() => {
-          // Agrupar ventas por fecha aproximada
-          const grouped = {};
-          transactions
-            .slice()
-            .reverse()
-            .forEach((t) => {
-              const date = new Date(t.creado_en).toLocaleTimeString([], {
-                hour: "2-digit",
-                minute: "2-digit",
-              });
-              grouped[date] = (grouped[date] || 0) + Number(t.total);
-            });
-          return Object.entries(grouped).map(([time, total]) => ({
-            time,
-            total,
-          }));
-        }, [transactions]);
-
-        const totalVentas = transactions.reduce(
-          (s, t) => s + Number(t.total),
-          0,
-        );
-
-        return (
-          <div className="h-full flex flex-col p-8 overflow-y-auto bg-gray-50">
-            <div className="max-w-6xl mx-auto w-full">
-              <div className="flex items-center justify-between mb-8">
-                <h2 className="text-3xl font-black text-gray-900 tracking-tight">
-                  Panel de Administración
-                </h2>
-                <div className="flex bg-white rounded-2xl p-1.5 shadow-sm border border-gray-200">
-                  <button
-                    onClick={() => setActiveTab("inventory")}
-                    className={`px-6 py-2 rounded-xl text-sm font-bold transition-all ${activeTab === "inventory" ? "bg-primary text-white" : "text-gray-500 hover:bg-gray-50"}`}
-                  >
-                    Inventario
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("stats")}
-                    className={`px-6 py-2 rounded-xl text-sm font-bold transition-all ${activeTab === "stats" ? "bg-primary text-white" : "text-gray-500 hover:bg-gray-50"}`}
-                  >
-                    Estadísticas
-                  </button>
-                </div>
-              </div>
-
-              {activeTab === "inventory" ? (
-                <div className="bg-white rounded-3xl shadow-xl shadow-gray-200/50 border border-gray-100 overflow-hidden">
-                  <table className="w-full text-left">
-                    <thead className="bg-gray-50 border-b border-gray-100">
-                      <tr>
-                        <th className="px-6 py-4 text-xs font-black text-gray-400 uppercase tracking-widest">
-                          Producto
-                        </th>
-                        <th className="px-6 py-4 text-xs font-black text-gray-400 uppercase tracking-widest text-center">
-                          Precio
-                        </th>
-                        <th className="px-6 py-4 text-xs font-black text-gray-400 uppercase tracking-widest text-center">
-                          Stock
-                        </th>
-                        <th className="px-6 py-4 text-xs font-black text-gray-400 uppercase tracking-widest text-right">
-                          Acciones
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-50">
-                      {products.map((p) => (
-                        <tr
-                          key={p.id}
-                          className="hover:bg-gray-50/50 transition-colors"
-                        >
-                          <td className="px-6 py-5">
-                            {editingId === p.id ? (
-                              <input
-                                className="px-2 py-1 border rounded"
-                                value={editBuffer.nombre}
-                                onChange={(e) =>
-                                  setEditBuffer({
-                                    ...editBuffer,
-                                    nombre: e.target.value,
-                                  })
-                                }
-                              />
-                            ) : (
-                              <span className="font-bold text-gray-800">
-                                {p.nombre}
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-6 py-5 text-center">
-                            {editingId === p.id ? (
-                              <input
-                                className="w-20 px-2 py-1 border rounded text-center"
-                                type="number"
-                                value={editBuffer.precio}
-                                onChange={(e) =>
-                                  setEditBuffer({
-                                    ...editBuffer,
-                                    precio: Number(e.target.value),
-                                  })
-                                }
-                              />
-                            ) : (
-                              <span className="font-mono text-secondary font-bold">
-                                {p.precio.toFixed(2)} €
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-6 py-5 text-center">
-                            {editingId === p.id ? (
-                              <input
-                                className="w-20 px-2 py-1 border rounded text-center"
-                                type="number"
-                                value={editBuffer.stock}
-                                onChange={(e) =>
-                                  setEditBuffer({
-                                    ...editBuffer,
-                                    stock: Number(e.target.value),
-                                  })
-                                }
-                              />
-                            ) : (
-                              <span
-                                className={`px-2.5 py-1 rounded-lg text-xs font-black ${p.stock < 5 ? "bg-danger/10 text-danger" : "bg-secondary/10 text-secondary"}`}
-                              >
-                                {p.stock} Uds.
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-6 py-5 text-right">
-                            {editingId === p.id ? (
-                              <button
-                                onClick={() => saveEdit(p.id)}
-                                className="text-primary hover:bg-primary/5 p-2 rounded-lg"
-                                title="Guardar"
-                              >
-                                <CheckCircle2 size={18} />
-                              </button>
-                            ) : (
-                              <button
-                                onClick={() => startEdit(p)}
-                                className="text-gray-400 hover:text-primary p-2 rounded-lg transition-colors"
-                                title="Editar"
-                              >
-                                <Settings size={18} />
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="space-y-8 animate-fade-in">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                    <div className="bg-white p-8 rounded-3xl shadow-sm border border-gray-100">
-                      <p className="text-sm font-bold text-gray-400 uppercase tracking-widest mb-1">
-                        Total Ventas (Hoy)
-                      </p>
-                      <h3 className="text-4xl font-black text-gray-800">
-                        {totalVentas.toFixed(2)} €
-                      </h3>
-                    </div>
-                    <div className="bg-white p-8 rounded-3xl shadow-sm border border-gray-100">
-                      <p className="text-sm font-bold text-gray-400 uppercase tracking-widest mb-1">
-                        Transacciones
-                      </p>
-                      <h3 className="text-4xl font-black text-gray-800">
-                        {transactions.length}
-                      </h3>
-                    </div>
-                    <div className="bg-white p-8 rounded-3xl shadow-sm border border-gray-100">
-                      <p className="text-sm font-bold text-gray-400 uppercase tracking-widest mb-1">
-                        Ticket Medio
-                      </p>
-                      <h3 className="text-4xl font-black text-gray-800">
-                        {transactions.length > 0
-                          ? (totalVentas / transactions.length).toFixed(2)
-                          : "0.00"}{" "}
-                        €
-                      </h3>
-                    </div>
-                  </div>
-
-                  <div className="bg-white p-8 rounded-3xl shadow-sm border border-gray-100 h-[400px]">
-                    <h3 className="text-lg font-bold mb-6 text-gray-800">
-                      Cierre de Ventas (Historial Reciente)
-                    </h3>
-                    {chartData.length > 0 ? (
-                      <ResponsiveContainer width="100%" height="100%">
-                        <AreaChart data={chartData}>
-                          <defs>
-                            <linearGradient
-                              id="colorTotal"
-                              x1="0"
-                              y1="0"
-                              x2="0"
-                              y2="1"
-                            >
-                              <stop
-                                offset="5%"
-                                stopColor="#3b82f6"
-                                stopOpacity={0.1}
-                              />
-                              <stop
-                                offset="95%"
-                                stopColor="#3b82f6"
-                                stopOpacity={0}
-                              />
-                            </linearGradient>
-                          </defs>
-                          <CartesianGrid
-                            strokeDasharray="3 3"
-                            vertical={false}
-                            stroke="#f0f0f0"
-                          />
-                          <XAxis
-                            dataKey="time"
-                            axisLine={false}
-                            tickLine={false}
-                            tick={{ fontSize: 12, fill: "#94a3b8" }}
-                          />
-                          <YAxis
-                            axisLine={false}
-                            tickLine={false}
-                            tick={{ fontSize: 12, fill: "#94a3b8" }}
-                          />
-                          <Tooltip
-                            contentStyle={{
-                              borderRadius: "16px",
-                              border: "none",
-                              boxShadow: "0 10px 15px -3px rgba(0,0,0,0.1)",
-                            }}
-                            cursor={{ stroke: "#3b82f6", strokeWidth: 2 }}
-                          />
-                          <Area
-                            type="monotone"
-                            dataKey="total"
-                            stroke="#3b82f6"
-                            strokeWidth={4}
-                            fillOpacity={1}
-                            fill="url(#colorTotal)"
-                          />
-                        </AreaChart>
-                      </ResponsiveContainer>
-                    ) : (
-                      <div className="h-full flex items-center justify-center text-gray-400">
-                        Sin datos suficientes
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden">
-                    <h3 className="p-6 text-lg font-bold border-b border-gray-50 text-gray-800">
-                      Últimas Transacciones
-                    </h3>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left">
-                        <thead>
-                          <tr className="bg-gray-50 text-[10px] font-black text-gray-400 uppercase tracking-widest">
-                            <th className="px-6 py-4">Fecha/Hora</th>
-                            <th className="px-6 py-4">Método</th>
-                            <th className="px-6 py-4 text-right">Total</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-50">
-                          {transactions.map((t) => (
-                            <tr key={t.id}>
-                              <td className="px-6 py-4 text-sm text-gray-600">
-                                {new Date(t.creado_en).toLocaleString()}
-                              </td>
-                              <td className="px-6 py-4">
-                                <span
-                                  className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${t.metodo_pago === "tarjeta" ? "bg-primary/10 text-primary" : "bg-secondary/10 text-secondary"}`}
-                                >
-                                  {t.metodo_pago}
-                                </span>
-                              </td>
-                              <td className="px-6 py-4 text-right font-bold text-gray-800">
-                                {Number(t.total).toFixed(2)} €
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        );
-      };
-
-      const root = ReactDOM.createRoot(document.getElementById("root"));
-      root.render(<App />);
-    </script>
-  </body>
+    <script src="script.js"></script>
+</body>
 </html>
